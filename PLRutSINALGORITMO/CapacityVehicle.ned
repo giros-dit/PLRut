@@ -1,9 +1,11 @@
 package simu5g.apps.PLRut;
 import inet.applications.contract.IApp;
 
+
 simple CapacityVehicle like IApp
 {
     parameters:
+        int percent_vehicles_connected = default(10);
         int localPort = default(6000);
         int destPort = default(3000);
         string destAddress;

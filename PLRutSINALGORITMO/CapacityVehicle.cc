@@ -7,6 +7,8 @@
 #include "inet/common/INETDefs.h"
 #include <omnetpp.h>
 
+#include <random>
+
 #include "CapacityVehicle.h"
 
 Define_Module(CapacityVehicle);
@@ -44,6 +46,7 @@ void CapacityVehicle::initialize(int stage)
 
     cSimpleModule::initialize(stage);
 
+
     if (stage != inet::INITSTAGE_APPLICATION_LAYER)
         return;
 
@@ -77,11 +80,37 @@ void CapacityVehicle::initialize(int stage)
     carId = mobility->getExternalId();
     omnetIndex_ = getParentModule()->getIndex();
 
+    int percent=par("percent_vehicles_connected").intValue();
+
+    std::random_device dev;
+    std::mt19937 rng(dev());
+    std::uniform_int_distribution<std::mt19937::result_type> dist100(1,100); // distribution in range [1, 100]
+
+    int number=dist100(rng);
+
     EV << "[CapacityVehicle] carId=" << carId
        << " omnetIndex=" << omnetIndex_
+       << " percent=" << percent
+       << " random=" << number
        << endl;
 
-    initTraffic();
+    std::string outputFile = par("travelTimeFile").stringValue();
+
+        if (!outputFile.empty()) {
+            std::ofstream file(outputFile, std::ios::app);
+
+            if (file.is_open()) {
+                file << "car: " << carId << "; percent: " << percent << "; number: " << number;
+                if ((percent!=0)&&(percent>=number))
+                    file << ": Teleoperated car" << "\n";
+                else
+                    file << "\n";
+                file.close();
+            }
+        }
+
+    if ((percent!=0)&&(percent>=number))
+       initTraffic();
 }
 
 void CapacityVehicle::finish()
