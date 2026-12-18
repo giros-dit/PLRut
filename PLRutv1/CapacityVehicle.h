@@ -79,6 +79,7 @@ protected:
     TraCICommandInterface::Vehicle* traciVehicle;
     std::string carId;
 
+
     virtual int numInitStages() const override { return inet::NUM_INIT_STAGES; }
     void initialize(int stage) override;
     void handleMessage(omnetpp::cMessage *msg) override;

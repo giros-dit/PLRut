@@ -25,6 +25,15 @@ using namespace std;
 using namespace inet;
 using namespace veins;
 
+struct ViolationEvent {
+    omnetpp::simtime_t time;
+    std::string edge;
+    int capacity;
+    int occupation;
+    std::string triggerCar;
+    std::set<std::string> carsOnEdge;
+};
+
 struct PendingReply {
     std::string carId;
     inet::L3Address destAddr;
@@ -56,6 +65,8 @@ class CapacityServer : public omnetpp::cSimpleModule
     omnetpp::cMessage *selfSender_;
 
     std::queue<PendingReply> replyQueue_;
+    std::string capacityFile_;
+    std::string violationsFile_;
 
     std::string mapName;
     std::string duarouterPath_;
@@ -63,6 +74,9 @@ class CapacityServer : public omnetpp::cSimpleModule
     int defaultCapacity_;
     bool enableMaxDistance_;
     int maxDistance_;
+    int nroutechanges;
+    int nnewroutescalculated;
+    int ncarswaiting;
 
     ~CapacityServer();
 
@@ -89,6 +103,14 @@ class CapacityServer : public omnetpp::cSimpleModule
     bool routeBlockedForCar(const std::string& carId, const std::vector<std::string>& route);
     int getCapacityForEdge(const std::string& edge);
 
+    void updateOccupation(const std::string& carId, const std::string& currentEdge);
+    void removeCarFromCurrentEdge(const std::string& carId);
+    void registerViolationIfNeeded(const std::string& edge, const std::string& triggerCar);
+
+    void registerNewRoute(const std::string& carId);
+    void registerCarWaiting(const std::string& carId);
+    void unRegisterCarWaiting(const std::string& carId);
+
     std::vector<std::string> computeAlternativeRoute(
         const std::string& fromEdge,
         const std::string& toEdge,
@@ -104,19 +126,28 @@ class CapacityServer : public omnetpp::cSimpleModule
 
     void retryWaitingCars();
 
+
 public:
     CapacityServer();
 
 protected:
     std::map<std::string, int>                       edgeCapacity_;
     std::map<std::string, int>                       edgeOccupation_;
+    std::map<std::string, int>                       realEdgeOccupation_; /* isoto */
+    std::map<std::string, std::string>               currentEdgeByCar_;
+    std::map<std::string, std::set<std::string>>     carsOnEdge_;
     std::map<std::string, std::vector<std::string>>  reservedRoutesByCar_;
     std::map<std::string, std::string>               originalDestinationByCar_;
     std::list<WaitingCar>                            waitingCars_;
 
+
+    std::vector<ViolationEvent> violationEvents_;
+    std::set<std::string> violatingVehicles_;
+
     virtual int numInitStages() const override { return inet::NUM_INIT_STAGES; }
     void initialize(int stage) override;
     void handleMessage(omnetpp::cMessage *msg) override;
+    virtual void finish() override;
 };
 
 #endif

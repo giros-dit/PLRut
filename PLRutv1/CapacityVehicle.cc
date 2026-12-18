@@ -7,6 +7,8 @@
 #include "inet/common/INETDefs.h"
 #include <omnetpp.h>
 
+#include <random>
+
 #include "CapacityVehicle.h"
 
 Define_Module(CapacityVehicle);
@@ -44,7 +46,7 @@ void CapacityVehicle::initialize(int stage)
 
     selfSource_  = new cMessage("selfSource");
     selfSender_  = new cMessage("selfSender");
-    initTraffic_ = new cMessage("initTraffic");
+
 
     iDtalk_      = 0;
     timestamp_   = 0;
@@ -72,8 +74,43 @@ void CapacityVehicle::initialize(int stage)
 
     EV << "[CapacityVehicle] carId=" << carId << endl;
 
-    initTraffic();
+    int percent=par("percent_vehicles_connected").intValue();
+
+        std::random_device dev;
+        std::mt19937 rng(dev());
+        std::uniform_int_distribution<std::mt19937::result_type> dist100(1,100); // distribution in range [1, 100]
+
+        int number=dist100(rng);
+
+        EV << "[CapacityVehicle] carId=" << carId
+           << " percent=" << percent
+           << " random=" << number
+           << endl;
+
+        std::string outputFile = par("travelTimeFile").stringValue();
+
+            if (!outputFile.empty()) {
+                std::ofstream file(outputFile, std::ios::app);
+
+                if (file.is_open()) {
+                    file << "car: " << carId << "; percent: " << percent << "; number: " << number;
+                    if ((percent!=0)&&(percent>=number))
+                        file << ": Teleoperated car" << "\n";
+                    else
+                        file << "\n";
+                    file.close();
+                }
+            }
+
+        if ((percent!=0)&&(percent>=number)) {
+            initTraffic_ = new cMessage("initTraffic");
+            initTraffic();
+        }
+
+
 }
+
+
 
 void CapacityVehicle::finish()
 {
@@ -120,8 +157,20 @@ void CapacityVehicle::handleMessage(cMessage *msg)
             sendCapacityPacket();
         else if (!strcmp(msg->getName(), "selfSource"))
             selectPeriodTime();
-        else
+        else {
+            std::string outputFile = par("travelTimeFile").stringValue();
+
+                        if (!outputFile.empty()) {
+                            std::ofstream file(outputFile, std::ios::app);
+
+                            if (file.is_open()) {
+                                file << "No deberíamos iniciar tráfico aquí";
+                                file.close();
+                            }
+                        }
+
             initTraffic();
+        }
         return;
     }
 

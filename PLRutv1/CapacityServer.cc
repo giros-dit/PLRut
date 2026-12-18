@@ -40,12 +40,18 @@ void CapacityServer::initialize(int stage)
     EV << "[CapacityServer] initialize stage=" << stage << endl;
     cSimpleModule::initialize(stage);
     if (stage != inet::INITSTAGE_APPLICATION_LAYER) return;
+    nroutechanges=0;
+    nnewroutescalculated=0;
+    ncarswaiting=0;
 
     selfSender_ = new cMessage("selfSender");
     iDtalk_    = 0;
     size_      = par("PacketSize");
     localPort_ = par("localPort");
     destPort_  = par("destPort");
+
+    capacityFile_ = par("capacityFile").stringValue();
+    violationsFile_ = par("violationsFile").stringValue();
 
     mapName = par("mapName").stringValue();
     if (mapName.find(".net.xml") == std::string::npos) mapName += ".net.xml";
@@ -61,7 +67,7 @@ void CapacityServer::initialize(int stage)
     totalSentBytes_               = 0;
     capacityGeneratedThroughtput_ = registerSignal("capacityGeneratedThroughput");
 
-    loadCapacityJson(par("capacityFile").stringValue());
+    loadCapacityJson(capacityFile_);
     system(("mkdir -p \"" + tmpDir_ + "\"").c_str());
 
     socket.setOutputGate(gate("socketOut"));
@@ -71,6 +77,170 @@ void CapacityServer::initialize(int stage)
 
     EV << "[CapacityServer] Ready. port=" << localPort_
        << " map=" << mapName << " defaultCapacity=" << defaultCapacity_ << endl;
+}
+
+void CapacityServer::registerViolationIfNeeded(const std::string& edge,
+                                               const std::string& triggerCar)
+{
+    int cap = getCapacityForEdge(edge);
+    int occ = realEdgeOccupation_[edge];
+
+    if (occ < cap)  /* occ<= cap, isoto: with < we register also when we are at the capacity limit of an edge (debug)*/
+        return;
+
+    ViolationEvent event;
+    event.time = simTime();
+    event.edge = edge;
+    event.capacity = cap;
+    event.occupation = occ;
+    event.triggerCar = triggerCar;
+    event.carsOnEdge = carsOnEdge_[edge];
+
+    violationEvents_.push_back(event);
+
+    violatingVehicles_.insert(triggerCar);
+
+    for (const auto& car : carsOnEdge_[edge]) {
+        violatingVehicles_.insert(car);
+    }
+
+    EV << "[CapacityServer PLRutv1] VIOLATION "
+       << "time=" << simTime()
+       << " edge=" << edge
+       << " cap=" << cap
+       << " occ=" << occ
+       << " triggerCar=" << triggerCar
+       << " cars=";
+
+    for (const auto& car : carsOnEdge_[edge]) {
+        EV << car << " ";
+    }
+
+    EV << endl;
+}
+
+void CapacityServer::registerNewRoute(const std::string& carId) {
+    if (violationsFile_.empty())
+            return;
+
+    std::ofstream file(violationsFile_,std::ios::app);
+
+    if (!file.is_open()) {
+         EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+            << violationsFile_ << endl;
+         return;
+    }
+
+    file << "CarId " << carId <<" assigned new route at time " << simTime() << "\n";
+    nroutechanges++;
+    file.close();
+}
+
+void CapacityServer::registerCarWaiting(const std::string& carId) {
+    if (violationsFile_.empty())
+         return;
+
+    std::ofstream file(violationsFile_,std::ios::app);
+
+    if (!file.is_open()) {
+         EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+            << violationsFile_ << endl;
+         return;
+    }
+
+        file << "CarId " << carId <<" starts waiting at time "<< simTime() << "\n";
+        ncarswaiting++;
+        file << "Cars waiting: " << ncarswaiting << "\n";
+        file.close();
+}
+
+void CapacityServer::unRegisterCarWaiting(const std::string& carId) {
+
+    if (violationsFile_.empty())
+         return;
+
+    std::ofstream file(violationsFile_,std::ios::app);
+
+    if (!file.is_open()) {
+         EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+            << violationsFile_ << endl;
+         return;
+    }
+
+        file << "CarId " << carId <<" stops waiting at time "<< simTime() << "\n";
+        ncarswaiting--;
+        file << "Cars waiting: " << ncarswaiting << "\n";
+        file.close();
+}
+
+
+
+void CapacityServer::finish()
+{
+    if (violationsFile_.empty())
+        return;
+
+    std::ofstream file(violationsFile_,std::ios::app);
+
+    if (!file.is_open()) {
+        EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+           << violationsFile_ << endl;
+        return;
+    }
+
+    file << "\n\nNumber of cars waiting: " << ncarswaiting << "\n";
+    file << "Number or new routes calculated: " << nnewroutescalculated << "\n";
+    file << "Number of route changes: " << nroutechanges << "\n";
+    file << "Eventos de incumplimiento de capacidad\n";
+    file << "================================================================================\n";
+    file << "Tiempo | Edge | Capacidad | Ocupacion | Coche que provoca | Coches en el tramo\n";
+    file << "--------------------------------------------------------------------------------\n";
+
+    for (const auto& ev : violationEvents_) {
+        file << ev.time << " | "
+             << ev.edge << " | "
+             << ev.capacity << " | "
+             << ev.occupation << " | "
+             << ev.triggerCar << " | ";
+
+        bool first = true;
+
+        for (const auto& car : ev.carsOnEdge) {
+            if (!first)
+                file << ",";
+
+            file << car;
+            first = false;
+        }
+
+        file << "\n";
+    }
+
+    file << "--------------------------------------------------------------------------------\n";
+    file << "Total eventos de incumplimiento: " << violationEvents_.size() << "\n";
+    file << "Total vehiculos distintos implicados: " << violatingVehicles_.size() << "\n";
+    file << "Vehiculos implicados: ";
+
+    bool first = true;
+
+    for (const auto& carId : violatingVehicles_) {
+        if (!first)
+            file << ",";
+
+        file << carId;
+        first = false;
+    }
+
+    file << "\n";
+    file << "================================================================================\n";
+
+    file.close();
+
+    EV << "[CapacityServer PLRutv1] Violations written to "
+       << violationsFile_
+       << ". Events=" << violationEvents_.size()
+       << " vehicles=" << violatingVehicles_.size()
+       << endl;
 }
 
 void CapacityServer::handleMessage(cMessage *msg)
@@ -104,14 +274,16 @@ void CapacityServer::handleMessage(cMessage *msg)
        << " arrived=" << arrived
        << " route=" << msgRoute << endl;
 
+
     if (arrived) {
         EV << "[CapacityServer] Car " << actualCarId << " arrived. Releasing route." << endl;
         releaseRoute(actualCarId);
         originalDestinationByCar_.erase(actualCarId);
+        removeCarFromCurrentEdge(actualCarId);
         retryWaitingCars();
         return;
     }
-
+    updateOccupation(actualCarId, currentEdge); // check and register occupation violations.
     bool isWaiting = false;
     for (const auto& wc : waitingCars_)
         if (wc.carId == actualCarId) { isWaiting = true; break; }
@@ -133,6 +305,8 @@ void CapacityServer::handleMessage(cMessage *msg)
         for (const auto& id : toRelease) {
             releaseRoute(id);
             originalDestinationByCar_.erase(id);
+            removeCarFromCurrentEdge(id);
+            retryWaitingCars();
         }
 
         releaseRoute(actualCarId);
@@ -161,6 +335,7 @@ void CapacityServer::handleMessage(cMessage *msg)
         if (!routeBlockedForCar(actualCarId, currentRoute)) {
             EV << "[CapacityServer] Route now free for waiting car=" << actualCarId << endl;
             reserveRoute(actualCarId, currentRoute);
+            unRegisterCarWaiting(actualCarId);
             waitingCars_.remove_if([&](const WaitingCar& wc) {
                 return wc.carId == actualCarId;
             });
@@ -175,11 +350,14 @@ void CapacityServer::handleMessage(cMessage *msg)
 
             std::vector<std::string> newRoute =
                 computeAlternativeRoute(from, to, blocked, actualCarId);
+            nnewroutescalculated++;
 
             if (!newRoute.empty() && !routeBlockedForCar(actualCarId, newRoute)) {
                 EV << "[CapacityServer] Alt route for waiting car=" << actualCarId
                    << ": " << joinRoute(newRoute) << endl;
                 reserveRoute(actualCarId, newRoute);
+                registerNewRoute(actualCarId);
+                unRegisterCarWaiting(actualCarId);
                 waitingCars_.remove_if([&](const WaitingCar& wc) {
                     return wc.carId == actualCarId;
                 });
@@ -195,7 +373,32 @@ void CapacityServer::handleMessage(cMessage *msg)
         return;
     }
 
-    if (reservedRoutesByCar_.count(actualCarId)) return;
+    if (reservedRoutesByCar_.count(actualCarId)) {
+        std::ofstream file(violationsFile_,std::ios::app);
+
+            if (!file.is_open()) {
+                 EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+                    << violationsFile_ << endl;
+                 return;
+            }
+
+            file << "CarId " << actualCarId <<" already has route " << simTime() << "\n";
+            file.close();
+
+        return;
+    }
+    else {
+        std::ofstream file(violationsFile_,std::ios::app);
+
+                    if (!file.is_open()) {
+                         EV << "[CapacityServer PLRutv1] Cannot open violations file: "
+                            << violationsFile_ << endl;
+                         return;
+                    }
+
+                    file << "CarId " << actualCarId <<" has not a previous route " << simTime() << "\n";
+                    file.close();
+    }
 
     std::vector<std::string> currentRoute = parseRoute(msgRoute);
     if (currentRoute.empty() || currentEdge.empty() || destinationEdge.empty()) {
@@ -225,6 +428,7 @@ void CapacityServer::handleMessage(cMessage *msg)
 
     std::set<std::string> blocked = getBlockedEdges();
     std::vector<std::string> newRoute = computeAlternativeRoute(from, to, blocked, actualCarId);
+    nnewroutescalculated++;
 
     PendingReply reply;
     reply.carId    = actualCarId;
@@ -234,6 +438,8 @@ void CapacityServer::handleMessage(cMessage *msg)
         EV << "[CapacityServer] Alt route for " << actualCarId
            << ": " << joinRoute(newRoute) << endl;
         reserveRoute(actualCarId, newRoute);
+        registerNewRoute(actualCarId);
+
         reply.hasNewRoute   = true;
         reply.wait          = false;
         reply.newRouteEdges = joinRoute(newRoute);
@@ -250,6 +456,7 @@ void CapacityServer::handleMessage(cMessage *msg)
         wc.originalRoute = currentRoute;
         waitingCars_.push_back(wc);
 
+        registerCarWaiting(actualCarId);
 
         reply.hasNewRoute   = false;
         reply.wait          = true;
@@ -275,6 +482,7 @@ void CapacityServer::retryWaitingCars()
         if (!routeBlockedForCar(wc.carId, wc.originalRoute)) {
             EV << "[CapacityServer] Original route now free for car=" << wc.carId << endl;
             reserveRoute(wc.carId, wc.originalRoute);
+            unRegisterCarWaiting(wc.carId);
 
             PendingReply reply;
             reply.carId         = wc.carId;
@@ -293,6 +501,8 @@ void CapacityServer::retryWaitingCars()
             EV << "[CapacityServer] Alt route found for waiting car=" << wc.carId
                << ": " << joinRoute(newRoute) << endl;
             reserveRoute(wc.carId, newRoute);
+            registerNewRoute(wc.carId);
+            unRegisterCarWaiting(wc.carId);
 
             PendingReply reply;
             reply.carId         = wc.carId;
@@ -554,4 +764,75 @@ std::vector<std::string> CapacityServer::computeAlternativeRoute(
     std::replace(edges.begin(), edges.end(), ' ', ',');
     EV << "[CapacityServer] Alternative route for car=" << carId << ": " << edges << endl;
     return parseRoute(edges);
+}
+
+void CapacityServer::updateOccupation(const std::string& carId,
+                                      const std::string& currentEdge)
+{
+    std::string prevEdge = "";
+
+    auto it = currentEdgeByCar_.find(carId);
+
+    if (it != currentEdgeByCar_.end()) {
+        prevEdge = it->second;
+    }
+
+    if (prevEdge == currentEdge)
+        return;
+
+    if (!prevEdge.empty()) {
+        if (realEdgeOccupation_.count(prevEdge) && realEdgeOccupation_[prevEdge] > 0) {
+            realEdgeOccupation_[prevEdge]--;
+        }
+
+        if (carsOnEdge_.count(prevEdge)) {
+            carsOnEdge_[prevEdge].erase(carId);
+        }
+
+        EV << "[CapacityServer SIN ALGORITMO] car=" << carId
+           << " leaves edge=" << prevEdge
+           << " occ=" << realEdgeOccupation_[prevEdge]
+           << "/" << getCapacityForEdge(prevEdge)
+           << endl;
+    }
+
+    realEdgeOccupation_[currentEdge]++;
+    carsOnEdge_[currentEdge].insert(carId);
+    currentEdgeByCar_[carId] = currentEdge;
+
+    EV << "[CapacityServer PLRutv1] car=" << carId
+       << " enters edge=" << currentEdge
+       << " occ=" << realEdgeOccupation_[currentEdge]
+       << "/" << getCapacityForEdge(currentEdge)
+       << endl;
+
+    registerViolationIfNeeded(currentEdge, carId);
+}
+
+void CapacityServer::removeCarFromCurrentEdge(const std::string& carId)
+{
+    auto it = currentEdgeByCar_.find(carId);
+
+    if (it == currentEdgeByCar_.end())
+        return;
+
+    std::string edge = it->second;
+
+    if (!edge.empty()) {
+        if (realEdgeOccupation_.count(edge) && realEdgeOccupation_[edge] > 0) {
+            realEdgeOccupation_[edge]--;
+        }
+
+        if (carsOnEdge_.count(edge)) {
+            carsOnEdge_[edge].erase(carId);
+        }
+
+        EV << "[CapacityServer PLRutv1] car=" << carId
+           << " removed from edge=" << edge
+           << " occ=" << realEdgeOccupation_[edge]
+           << "/" << getCapacityForEdge(edge)
+           << endl;
+    }
+
+    currentEdgeByCar_.erase(it);
 }

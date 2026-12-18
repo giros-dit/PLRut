@@ -13,6 +13,7 @@ simple CapacityServer like IApp
         string tmpDir = default("tmp");
         int defaultCapacity = default(7);
         double retryInterval @unit(s) = default(5s);
+        string violationsFile = default("results/violations_con_PLRutv1.txt");
     gates:
         output socketOut;
         input socketIn;
